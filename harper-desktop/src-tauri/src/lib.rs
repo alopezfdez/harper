@@ -244,6 +244,31 @@ fn platform_broker() -> PlatformBroker {
     PlatformBroker::default()
 }
 
+/// Show or hide the macOS Dock icon by switching the app's activation policy.
+/// `Accessory` keeps Harper as a menu-bar-only app; `Regular` restores the Dock icon.
+#[cfg(target_os = "macos")]
+pub(crate) fn apply_dock_visibility<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    hide_dock_icon: bool,
+) {
+    let policy = if hide_dock_icon {
+        tauri::ActivationPolicy::Accessory
+    } else {
+        tauri::ActivationPolicy::Regular
+    };
+
+    if let Err(error) = app.set_activation_policy(policy) {
+        eprintln!("failed to set activation policy: {error}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn apply_dock_visibility<R: tauri::Runtime>(
+    _app: &tauri::AppHandle<R>,
+    _hide_dock_icon: bool,
+) {
+}
+
 fn warm_app_search_cache(app: tauri::AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         let broker = app.state::<StdMutex<PlatformBroker>>();
@@ -299,6 +324,7 @@ pub fn run_tauri() {
         }
     };
     let highlighter_service_enabled = config.highlighter_service_enabled;
+    let hide_dock_icon = config.hide_dock_icon;
     let config = Arc::new(Mutex::new(config));
     let highlighter_service = HighlighterService::new(config.clone());
     start_highlighter_service_if_enabled_and_permitted(
@@ -335,6 +361,8 @@ pub fn run_tauri() {
             }
         })
         .setup(move |app| {
+            apply_dock_visibility(app.handle(), hide_dock_icon);
+
             let is_service_running = app.state::<HighlighterService>().is_running();
             let menu = tray_menu(app, is_service_running)?;
             let service_toggle = menu.service_toggle.clone();
@@ -553,6 +581,8 @@ pub fn run_highlighter(has_parent: bool) {
             auto_update: true,
             last_update_check: None,
             highlighter_service_enabled: true,
+            hide_dock_icon: false,
+            onboarding_complete: false,
         };
         *dictionary_linter.borrow_mut() = config.create_linter();
 
@@ -631,6 +661,8 @@ fn fetch_highlighter_config(
             auto_update: true,
             last_update_check: None,
             highlighter_service_enabled: true,
+            hide_dock_icon: false,
+            onboarding_complete: false,
         })
     })
 }

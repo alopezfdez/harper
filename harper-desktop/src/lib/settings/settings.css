@@ -1016,3 +1016,187 @@ em,
 		gap: 14px;
 	}
 }
+
+/* Dark mode — follows the macOS system appearance. Scoped to the Settings window
+   (body.settings-view / .settings-shell only), so the editor window is untouched.
+   Core tokens are re-declared here and cascade to every var() consumer; the rules
+   below only exist to recolor surfaces that hardcode light values. */
+@media (prefers-color-scheme: dark) {
+	body.settings-view {
+		background: #1b1a17;
+	}
+
+	.settings-shell {
+		--settings-bg-window: #1b1a17;
+		--settings-bg-sidebar: #201e1a;
+		--settings-ink: #f2efe9;
+		--settings-ink-2: #cbc6bd;
+		--settings-ink-3: #9a9488;
+		--settings-ink-4: #6f6a60;
+		--settings-line: rgba(255, 255, 255, 0.08);
+		--settings-line-strong: rgba(255, 255, 255, 0.14);
+		--settings-accent: #3b82f6;
+
+		/* Local surface tokens used only by the dark overrides below. */
+		--dark-card: #262420;
+		--dark-subtle: #2c2924;
+		--dark-field: #2a2823;
+		--dark-border: rgba(255, 255, 255, 0.14);
+		--dark-hover: rgba(255, 255, 255, 0.06);
+		--dark-danger: #ff9b90;
+	}
+
+	.progress-track {
+		background: rgba(255, 255, 255, 0.1);
+	}
+
+	.step-list,
+	.list-card,
+	.rule-group {
+		background: var(--dark-card);
+	}
+
+	.step-dot {
+		border-color: rgba(255, 255, 255, 0.2);
+	}
+
+	.detected-app,
+	.note-strip,
+	.search-strip,
+	.modal-search {
+		background: var(--dark-subtle);
+	}
+
+	.button,
+	.select,
+	.text-field {
+		border-color: var(--dark-border);
+		background: linear-gradient(180deg, #33302a 0%, #2a2823 100%);
+		box-shadow:
+			0 0.5px 0 rgba(0, 0, 0, 0.3),
+			inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
+	}
+
+	.button.primary {
+		border-color: transparent;
+		background: linear-gradient(180deg, var(--settings-amber-soft) 0%, var(--settings-amber) 100%);
+	}
+
+	.button.danger {
+		background: var(--dark-card);
+		border-color: rgba(255, 120, 110, 0.4);
+		color: var(--dark-danger);
+	}
+
+	.text-field {
+		background: var(--dark-field);
+		box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.3);
+	}
+
+	.checkbox {
+		border-color: var(--dark-border);
+		background: var(--dark-field);
+	}
+
+	.checkbox.checked {
+		border-color: transparent;
+		background: var(--settings-accent);
+	}
+
+	.toggle {
+		background: #45413a;
+		box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.4);
+	}
+
+	.toggle span {
+		background: #e8e4dc;
+	}
+
+	kbd,
+	.rule-search {
+		border-color: var(--dark-border);
+		background: var(--dark-field);
+	}
+
+	.icon-button:hover,
+	.app-result:hover {
+		background: var(--dark-hover);
+	}
+
+	.icon-button.danger:hover {
+		background: rgba(255, 120, 110, 0.12);
+		color: var(--dark-danger);
+	}
+
+	.shortcut-row:hover {
+		background: rgba(255, 255, 255, 0.03);
+	}
+
+	.group-head:hover {
+		background: var(--dark-subtle);
+	}
+
+	.pill {
+		background: rgba(255, 255, 255, 0.08);
+	}
+
+	.purple-text,
+	.pill.purple-text {
+		color: #b78cf6;
+	}
+
+	.drop-zone {
+		border-color: var(--dark-border);
+		background: var(--dark-card);
+	}
+
+	.sticky-tools {
+		background: rgba(27, 26, 23, 0.85);
+	}
+
+	.warning-banner {
+		border-color: rgba(240, 122, 58, 0.35);
+		background: linear-gradient(180deg, rgba(240, 122, 58, 0.16) 0%, rgba(201, 70, 20, 0.12) 100%);
+	}
+
+	.success-banner {
+		border-color: rgba(61, 189, 109, 0.28);
+		background: linear-gradient(150deg, rgba(61, 189, 109, 0.16) 0%, rgba(31, 143, 92, 0.12) 100%);
+	}
+
+	.status {
+		background: rgba(59, 130, 246, 0.18);
+		color: #9dc0ff;
+	}
+
+	.status.failed {
+		background: rgba(240, 90, 70, 0.18);
+		color: var(--dark-danger);
+	}
+
+	.modal-backdrop {
+		background: rgba(0, 0, 0, 0.5);
+	}
+
+	.modal {
+		border-color: rgba(255, 255, 255, 0.1);
+		background: rgba(38, 36, 32, 0.98);
+		box-shadow:
+			0 24px 60px rgba(0, 0, 0, 0.6),
+			0 0 0 0.5px rgba(0, 0, 0, 0.4);
+	}
+
+	.modal-head,
+	.modal-actions {
+		border-color: rgba(255, 255, 255, 0.08);
+	}
+
+	.modal-search {
+		border-color: rgba(255, 255, 255, 0.06);
+	}
+
+	.modal-search input {
+		border-color: var(--dark-border);
+		background: var(--dark-field);
+	}
+}

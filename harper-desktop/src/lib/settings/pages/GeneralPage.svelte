@@ -3,6 +3,7 @@ import type { Dialect } from 'harper.js';
 import { onMount } from 'svelte';
 import { Client } from '$lib/client';
 import { DesktopUpdater } from '$lib/DesktopUpdater';
+import { onboardingComplete, setOnboardingComplete } from '../onboarding';
 import { DIALECT_OPTIONS } from '../settings-data';
 
 const DialectValue = {
@@ -14,6 +15,10 @@ const DialectValue = {
 } as const;
 
 let menuBar = true;
+let hideDockIcon = false;
+let isHideDockIconLoading = true;
+let isHideDockIconSaving = false;
+let hideDockIconError = '';
 let launchAtStartup = false;
 let autoUpdate = true;
 let dialect = 'american';
@@ -38,6 +43,7 @@ let debounceError = '';
 
 onMount(() => {
 	void loadDialect();
+	void loadHideDockIcon();
 	void loadLaunchAtStartup();
 	void loadAutoUpdate();
 	void loadUpdateVersions();
@@ -46,6 +52,10 @@ onMount(() => {
 	const refreshSettings = () => {
 		if (!isDialectSaving) {
 			void loadDialect();
+		}
+
+		if (!isHideDockIconSaving) {
+			void loadHideDockIcon();
 		}
 
 		if (!isLaunchAtStartupSaving) {
@@ -99,6 +109,36 @@ async function setDialect(value: string) {
 		dialectError = `Unable to save dialect: ${error}`;
 	} finally {
 		isDialectSaving = false;
+	}
+}
+
+async function loadHideDockIcon() {
+	isHideDockIconLoading = true;
+	hideDockIconError = '';
+
+	try {
+		hideDockIcon = await Client.getHideDockIcon();
+	} catch (error) {
+		hideDockIconError = `Unable to load Dock setting: ${error}`;
+	} finally {
+		isHideDockIconLoading = false;
+	}
+}
+
+async function setHideDockIcon(enabled: boolean) {
+	const previousHideDockIcon = hideDockIcon;
+
+	hideDockIcon = enabled;
+	isHideDockIconSaving = true;
+	hideDockIconError = '';
+
+	try {
+		await Client.setHideDockIcon(enabled);
+	} catch (error) {
+		hideDockIcon = previousHideDockIcon;
+		hideDockIconError = `Unable to save Dock setting: ${error}`;
+	} finally {
+		isHideDockIconSaving = false;
 	}
 }
 
@@ -289,6 +329,48 @@ function settingsValueToDialect(value: string): Dialect {
                 aria-checked={menuBar}
               >
                 {#if menuBar}<span class="settings-icon icon-check" aria-hidden="true"></span>{/if}
+              </button>
+            </div>
+
+            <div class="row top">
+              <div>
+                <strong>Hide Harper from the Dock</strong>
+                <p>Run Harper as a menu bar app only. Its icon disappears from the Dock and the app switcher.</p>
+              </div>
+              <button
+                class:checked={hideDockIcon}
+                class="checkbox"
+                type="button"
+                role="checkbox"
+                disabled={isHideDockIconLoading || isHideDockIconSaving}
+                aria-checked={hideDockIcon}
+                on:click={() => setHideDockIcon(!hideDockIcon)}
+              >
+                {#if hideDockIcon}<span class="settings-icon icon-check" aria-hidden="true"></span>{/if}
+              </button>
+            </div>
+            {#if isHideDockIconLoading}
+              <p class="result-summary">Loading Dock setting...</p>
+            {:else if hideDockIconError}
+              <p class="result-summary">{hideDockIconError}</p>
+            {:else if isHideDockIconSaving}
+              <p class="result-summary">Saving Dock setting...</p>
+            {/if}
+
+            <div class="row top">
+              <div>
+                <strong>Show the Getting Started guide</strong>
+                <p>Keeps the Getting Started section in the sidebar. Turn off to hide it once setup is done.</p>
+              </div>
+              <button
+                class:checked={!$onboardingComplete}
+                class="checkbox"
+                type="button"
+                role="checkbox"
+                aria-checked={!$onboardingComplete}
+                on:click={() => setOnboardingComplete(!$onboardingComplete)}
+              >
+                {#if !$onboardingComplete}<span class="settings-icon icon-check" aria-hidden="true"></span>{/if}
               </button>
             </div>
 

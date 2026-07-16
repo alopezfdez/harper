@@ -3,11 +3,16 @@ import { FOOTER_NAV_ITEMS, MAIN_NAV_ITEMS, type SectionId } from './settings-dat
 
 export let active: SectionId;
 export let hasSetupAlert = false;
+export let hideGettingStarted = false;
+
+$: mainNavItems = hideGettingStarted
+	? MAIN_NAV_ITEMS.filter((item) => item.id !== 'getting-started')
+	: MAIN_NAV_ITEMS;
 </script>
 
 <nav class="sidebar" aria-label="Settings sections">
   <div class="group">
-    {#each MAIN_NAV_ITEMS as item}
+    {#each mainNavItems as item}
       <button
         type="button"
         class:selected={active === item.id}
@@ -131,5 +136,11 @@ export let hasSetupAlert = false;
   .selected .alert {
     background: #fff;
     box-shadow: none;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .nav-item:hover {
+      background: rgba(255, 255, 255, 0.06);
+    }
   }
 </style>

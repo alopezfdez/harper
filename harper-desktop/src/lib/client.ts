@@ -92,6 +92,22 @@ export class Client {
 		await invoke('set_auto_update', { autoUpdate });
 	}
 
+	static async getHideDockIcon(): Promise<boolean> {
+		return await invoke<boolean>('get_hide_dock_icon');
+	}
+
+	static async setHideDockIcon(hideDockIcon: boolean): Promise<void> {
+		await invoke('set_hide_dock_icon', { hideDockIcon });
+	}
+
+	static async getOnboardingComplete(): Promise<boolean> {
+		return await invoke<boolean>('get_onboarding_complete');
+	}
+
+	static async setOnboardingComplete(onboardingComplete: boolean): Promise<void> {
+		await invoke('set_onboarding_complete', { onboardingComplete });
+	}
+
 	static async getLastUpdateCheck(): Promise<number | null> {
 		return await invoke<number | null>('get_last_update_check');
 	}

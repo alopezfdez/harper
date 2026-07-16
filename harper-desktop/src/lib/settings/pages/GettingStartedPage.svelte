@@ -2,6 +2,7 @@
 import { onMount } from 'svelte';
 import { type AccessibilityPermissionStatus, Client, type Integration } from '$lib/client';
 import AppIcon from '../components/AppIcon.svelte';
+import { setOnboardingComplete } from '../onboarding';
 import { createInitialSettingsState, type SectionId, type SettingsState } from '../settings-data';
 
 type SetupStep = {
@@ -47,6 +48,29 @@ $: setupSteps = buildSetupSteps(
 );
 $: setupCompletedCount = setupSteps.filter((step) => step.done).length;
 $: setupAllDone = setupSteps.every((step) => step.done);
+$: requiredStepsDone = setupSteps.filter((step) => step.required).every((step) => step.done);
+$: setupDataLoaded = !isCheckingAccessibility && !isLoadingIntegrations;
+
+// Only auto-dismiss when the user actually finishes the required steps during this
+// visit (a false -> true transition after data has loaded). Opening the page with
+// setup already satisfied must not silently re-mark it, so the guide stays visible
+// whenever the user chooses to reopen it from General.
+let sawIncompleteSetup = false;
+let hasMarkedOnboardingComplete = false;
+
+$: if (setupDataLoaded && !requiredStepsDone) {
+	sawIncompleteSetup = true;
+}
+
+$: if (
+	setupDataLoaded &&
+	requiredStepsDone &&
+	sawIncompleteSetup &&
+	!hasMarkedOnboardingComplete
+) {
+	hasMarkedOnboardingComplete = true;
+	void setOnboardingComplete(true);
+}
 
 onMount(() => {
 	void checkAccessibilityPermission();

@@ -26,6 +26,10 @@ pub fn application_message_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool {
         set_debounce_ms,
         get_auto_update,
         set_auto_update,
+        get_hide_dock_icon,
+        set_hide_dock_icon,
+        get_onboarding_complete,
+        set_onboarding_complete,
         get_last_update_check,
         set_last_update_check,
         set_dialect,
@@ -93,6 +97,49 @@ async fn set_auto_update(
 ) -> Result<(), String> {
     let mut config = config.lock().await;
     config.auto_update = auto_update;
+    config
+        .save_to_system()
+        .await
+        .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_hide_dock_icon(config: State<'_, Arc<Mutex<Config>>>) -> Result<bool, String> {
+    Ok(config.lock().await.hide_dock_icon)
+}
+
+#[tauri::command]
+async fn set_hide_dock_icon<R: Runtime>(
+    hide_dock_icon: bool,
+    app: tauri::AppHandle<R>,
+    config: State<'_, Arc<Mutex<Config>>>,
+) -> Result<(), String> {
+    let mut config = config.lock().await;
+    config.hide_dock_icon = hide_dock_icon;
+    config
+        .save_to_system()
+        .await
+        .map_err(|error| error.to_string())?;
+
+    crate::apply_dock_visibility(&app, hide_dock_icon);
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_onboarding_complete(config: State<'_, Arc<Mutex<Config>>>) -> Result<bool, String> {
+    Ok(config.lock().await.onboarding_complete)
+}
+
+#[tauri::command]
+async fn set_onboarding_complete(
+    onboarding_complete: bool,
+    config: State<'_, Arc<Mutex<Config>>>,
+) -> Result<(), String> {
+    let mut config = config.lock().await;
+    config.onboarding_complete = onboarding_complete;
     config
         .save_to_system()
         .await

@@ -32,6 +32,8 @@ pub struct Config {
     pub auto_update: bool,
     pub last_update_check: Option<u64>,
     pub highlighter_service_enabled: bool,
+    pub hide_dock_icon: bool,
+    pub onboarding_complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +54,8 @@ impl Config {
             auto_update: true,
             last_update_check: None,
             highlighter_service_enabled: true,
+            hide_dock_icon: false,
+            onboarding_complete: false,
         }
     }
 
@@ -200,6 +204,8 @@ impl Config {
             "auto_update": self.auto_update,
             "last_update_check": self.last_update_check,
             "highlighter_service_enabled": self.highlighter_service_enabled,
+            "hide_dock_icon": self.hide_dock_icon,
+            "onboarding_complete": self.onboarding_complete,
         }))
     }
 
@@ -229,6 +235,9 @@ impl Config {
                 "highlighter_service_enabled",
             )?
             .unwrap_or(true),
+            hide_dock_icon: deserialize_optional_field(object, "hide_dock_icon")?.unwrap_or(false),
+            onboarding_complete: deserialize_optional_field(object, "onboarding_complete")?
+                .unwrap_or(false),
         })
     }
 }
@@ -293,6 +302,8 @@ mod tests {
         assert!(serialized.contains("auto_update"));
         assert!(serialized.contains("last_update_check"));
         assert!(serialized.contains("highlighter_service_enabled"));
+        assert!(serialized.contains("hide_dock_icon"));
+        assert!(serialized.contains("onboarding_complete"));
     }
 
     #[test]
@@ -315,6 +326,8 @@ mod tests {
             deserialized.highlighter_service_enabled,
             config.highlighter_service_enabled
         );
+        assert_eq!(deserialized.hide_dock_icon, config.hide_dock_icon);
+        assert_eq!(deserialized.onboarding_complete, config.onboarding_complete);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&deserialized.serialize_main().unwrap())
                 .unwrap(),
@@ -388,6 +401,32 @@ mod tests {
         let deserialized = Config::deserialize_main(&value.to_string()).unwrap();
 
         assert!(deserialized.highlighter_service_enabled);
+    }
+
+    #[test]
+    fn deserialize_main_defaults_new_flags_to_false_when_missing() {
+        let config = Config::new();
+        let mut value =
+            serde_json::from_str::<serde_json::Value>(&config.serialize_main().unwrap()).unwrap();
+        value.as_object_mut().unwrap().remove("hide_dock_icon");
+        value.as_object_mut().unwrap().remove("onboarding_complete");
+
+        let deserialized = Config::deserialize_main(&value.to_string()).unwrap();
+
+        assert!(!deserialized.hide_dock_icon);
+        assert!(!deserialized.onboarding_complete);
+    }
+
+    #[test]
+    fn deserialize_main_preserves_new_flags_when_set() {
+        let mut config = Config::new();
+        config.hide_dock_icon = true;
+        config.onboarding_complete = true;
+
+        let deserialized = Config::deserialize_main(&config.serialize_main().unwrap()).unwrap();
+
+        assert!(deserialized.hide_dock_icon);
+        assert!(deserialized.onboarding_complete);
     }
 
     #[test]

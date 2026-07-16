@@ -1,5 +1,7 @@
 <script lang="ts">
+import { onMount } from 'svelte';
 import SettingsSidebar from './SettingsSidebar.svelte';
+import { loadOnboardingComplete, onboardingComplete } from './onboarding';
 import './settings.css';
 import AboutPage from './pages/AboutPage.svelte';
 import DictionaryPage from './pages/DictionaryPage.svelte';
@@ -32,10 +34,21 @@ $: title = titleMap[active];
 $: if (contentEl && active) {
 	contentEl.scrollTop = 0;
 }
+
+onMount(async () => {
+	await loadOnboardingComplete();
+
+	// Land returning users on General instead of a setup flow they already finished.
+	// Decided once on open: if setup completes while the page is open we leave the
+	// user on it (so they see the success state) and simply drop it from the sidebar.
+	if ($onboardingComplete && active === 'getting-started') {
+		active = 'general';
+	}
+});
 </script>
 
 <div class="settings-shell">
-  <SettingsSidebar bind:active />
+  <SettingsSidebar bind:active hideGettingStarted={$onboardingComplete} />
 
   <main bind:this={contentEl} class="content" aria-label={title}>
     {#if active === "getting-started"}

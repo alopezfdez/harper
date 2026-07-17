@@ -27,7 +27,7 @@ use std::time::Duration;
 use std::{
     collections::{BTreeMap, HashMap},
     error::Error as StdError,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc::Sender},
     time::Instant,
 };
 
@@ -58,22 +58,87 @@ pub struct MacBroker {
     /// The PID of the most recently focused PID, along with the time the measurement was taken.
     last_focused: Option<(pid_t, Instant)>,
     integrations: Arc<Mutex<Vec<Integration>>>,
+    /// Mirrors the user's "Enable new apps automatically" setting.
+    auto_enable_new_apps: Arc<Mutex<bool>>,
+    /// Reports bundle IDs auto-enabled by the broker so the parent process can persist them.
+    auto_enable_tx: Sender<String>,
     application_icon_cache: Mutex<HashMap<String, Vec<u8>>>,
     installed_app_search_index: Mutex<AppSearchIndex>,
     window_movement: Option<WindowMovementState>,
     accessibility_activation: Option<AccessibilityActivationState>,
 }
 
+/// Apps that should never be auto-enabled: Harper itself and macOS shell surfaces
+/// that gain focus constantly without being writing targets.
+const AUTO_ENABLE_EXCLUDED_BUNDLE_IDS: &[&str] = &[
+    "com.elijahpotter.harper-desktop",
+    "com.apple.finder",
+    "com.apple.dock",
+    "com.apple.systempreferences",
+];
+
 impl MacBroker {
-    pub fn new(integrations: Arc<Mutex<Vec<Integration>>>) -> Self {
+    pub fn new(
+        integrations: Arc<Mutex<Vec<Integration>>>,
+        auto_enable_new_apps: Arc<Mutex<bool>>,
+        auto_enable_tx: Sender<String>,
+    ) -> Self {
         Self {
             last_focused: None,
             integrations,
+            auto_enable_new_apps,
+            auto_enable_tx,
             application_icon_cache: Mutex::new(HashMap::new()),
             installed_app_search_index: Mutex::new(AppSearchIndex::new()),
             window_movement: None,
             accessibility_activation: None,
         }
+    }
+
+    /// Enables an app the user focused for the first time when the
+    /// "Enable new apps automatically" setting is on.
+    ///
+    /// Only apps absent from the integrations list qualify — an app that is
+    /// present but disabled was turned off deliberately and stays off. Returns
+    /// whether the app is now enabled.
+    fn try_auto_enable(&self, bundle_identifier: &str) -> bool {
+        let auto_enable = match self.auto_enable_new_apps.lock() {
+            Ok(auto_enable) => *auto_enable,
+            Err(error) => {
+                eprintln!("Unable to read auto-enable setting: {error}");
+                false
+            }
+        };
+
+        if !auto_enable || AUTO_ENABLE_EXCLUDED_BUNDLE_IDS.contains(&bundle_identifier) {
+            return false;
+        }
+
+        let mut integrations = match self.integrations.lock() {
+            Ok(integrations) => integrations,
+            Err(error) => {
+                eprintln!("Unable to update integrations: {error}");
+                return false;
+            }
+        };
+
+        if integrations
+            .iter()
+            .any(|integration| integration.bundle_id == bundle_identifier)
+        {
+            return false; // Present but disabled: respect the user's opt-out.
+        }
+
+        integrations.push(Integration {
+            bundle_id: bundle_identifier.to_string(),
+            enabled: true,
+        });
+
+        if let Err(error) = self.auto_enable_tx.send(bundle_identifier.to_string()) {
+            eprintln!("Unable to report auto-enabled app: {error}");
+        }
+
+        true
     }
 
     /// The process ID of the currently focused window.
@@ -279,7 +344,13 @@ impl MacBroker {
 
 impl Default for MacBroker {
     fn default() -> Self {
-        Self::new(Arc::new(Mutex::new(Config::curated_integrations())))
+        // The default broker never auto-enables apps: the flag is fixed to
+        // false and the receiver half of the channel is dropped immediately.
+        Self::new(
+            Arc::new(Mutex::new(Config::curated_integrations())),
+            Arc::new(Mutex::new(false)),
+            std::sync::mpsc::channel().0,
+        )
     }
 }
 
@@ -332,6 +403,8 @@ impl OsBroker for MacBroker {
                 false
             }
         };
+
+        let integration_enabled = integration_enabled || self.try_auto_enable(&bundle_identifier);
 
         if !integration_enabled {
             self.window_movement = None;
@@ -459,4 +532,81 @@ fn bundle_identifier_for_pid(pid: pid_t) -> Result<Option<String>, Box<dyn StdEr
 /// Adds a duration to an instant without panicking on overflow.
 fn instant_after(now: Instant, duration: Duration) -> Instant {
     now.checked_add(duration).unwrap_or(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MacBroker;
+    use crate::config::Integration;
+    use std::sync::{Arc, Mutex, mpsc};
+
+    fn broker_with(
+        integrations: Vec<Integration>,
+        auto_enable: bool,
+    ) -> (MacBroker, mpsc::Receiver<String>) {
+        let (tx, rx) = mpsc::channel();
+        let broker = MacBroker::new(
+            Arc::new(Mutex::new(integrations)),
+            Arc::new(Mutex::new(auto_enable)),
+            tx,
+        );
+
+        (broker, rx)
+    }
+
+    #[test]
+    fn auto_enable_adds_unknown_app_and_reports_it() {
+        let (broker, rx) = broker_with(Vec::new(), true);
+
+        assert!(broker.try_auto_enable("com.example.Editor"));
+        assert_eq!(rx.try_recv().unwrap(), "com.example.Editor");
+        assert!(
+            broker
+                .integrations
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|integration| integration.bundle_id == "com.example.Editor"
+                    && integration.enabled)
+        );
+    }
+
+    #[test]
+    fn auto_enable_does_nothing_when_setting_is_off() {
+        let (broker, rx) = broker_with(Vec::new(), false);
+
+        assert!(!broker.try_auto_enable("com.example.Editor"));
+        assert!(rx.try_recv().is_err());
+        assert!(broker.integrations.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn auto_enable_respects_existing_opt_out() {
+        let disabled = Integration {
+            bundle_id: "com.example.Editor".to_string(),
+            enabled: false,
+        };
+        let (broker, rx) = broker_with(vec![disabled], true);
+
+        assert!(!broker.try_auto_enable("com.example.Editor"));
+        assert!(rx.try_recv().is_err());
+        assert!(
+            !broker
+                .integrations
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|integration| integration.enabled)
+        );
+    }
+
+    #[test]
+    fn auto_enable_skips_excluded_bundles() {
+        let (broker, rx) = broker_with(Vec::new(), true);
+
+        assert!(!broker.try_auto_enable("com.elijahpotter.harper-desktop"));
+        assert!(!broker.try_auto_enable("com.apple.finder"));
+        assert!(rx.try_recv().is_err());
+        assert!(broker.integrations.lock().unwrap().is_empty());
+    }
 }

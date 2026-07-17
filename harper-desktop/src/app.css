@@ -10,6 +10,11 @@
 	body {
 		overflow: hidden;
 	}
+
+	/* Match the editor's dark surface so no light gaps show around it. */
+	html.dark body:not(.settings-view) {
+		background: #1c1917;
+	}
 }
 
 @layer components {

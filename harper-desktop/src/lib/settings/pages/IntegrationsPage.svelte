@@ -15,12 +15,65 @@ let isIntegrationsLoading = true;
 let isIntegrationsSaving = false;
 let appPickerOpen = false;
 let newBundleId = '';
+let autoEnableNewApps = false;
+let isAutoEnableLoading = true;
+let isAutoEnableSaving = false;
+let autoEnableError = '';
 
 $: existingBundleIds = integrations.map((integration) => integration.bundle_id);
 
 onMount(() => {
 	void loadIntegrations();
+	void loadAutoEnableNewApps();
+
+	// Auto-enabled apps land in the config while this window is unfocused, so
+	// refresh the list whenever the user comes back to it.
+	const refreshIntegrations = () => {
+		if (!isIntegrationsSaving) {
+			void loadIntegrations();
+		}
+
+		if (!isAutoEnableSaving) {
+			void loadAutoEnableNewApps();
+		}
+	};
+
+	window.addEventListener('focus', refreshIntegrations);
+
+	return () => {
+		window.removeEventListener('focus', refreshIntegrations);
+	};
 });
+
+async function loadAutoEnableNewApps() {
+	isAutoEnableLoading = true;
+	autoEnableError = '';
+
+	try {
+		autoEnableNewApps = await Client.getAutoEnableNewApps();
+	} catch (error) {
+		autoEnableError = `Unable to load auto-enable setting: ${error}`;
+	} finally {
+		isAutoEnableLoading = false;
+	}
+}
+
+async function setAutoEnableNewApps(enabled: boolean) {
+	const previousAutoEnableNewApps = autoEnableNewApps;
+
+	autoEnableNewApps = enabled;
+	isAutoEnableSaving = true;
+	autoEnableError = '';
+
+	try {
+		await Client.setAutoEnableNewApps(enabled);
+	} catch (error) {
+		autoEnableNewApps = previousAutoEnableNewApps;
+		autoEnableError = `Unable to save auto-enable setting: ${error}`;
+	} finally {
+		isAutoEnableSaving = false;
+	}
+}
 
 async function loadIntegrations() {
 	isIntegrationsLoading = true;
@@ -198,14 +251,24 @@ function closeAppPicker() {
         <p>When you launch a supported app for the first time, turn integration on by default.</p>
       </div>
       <button
+        class:checked={autoEnableNewApps}
         class="checkbox"
         type="button"
         role="checkbox"
-        aria-checked="false"
-        disabled
-        title="Not wired yet"
-      ></button>
+        disabled={isAutoEnableLoading || isAutoEnableSaving}
+        aria-checked={autoEnableNewApps}
+        on:click={() => setAutoEnableNewApps(!autoEnableNewApps)}
+      >
+        {#if autoEnableNewApps}<span class="settings-icon icon-check" aria-hidden="true"></span>{/if}
+      </button>
     </div>
+    {#if isAutoEnableLoading}
+      <p class="result-summary">Loading auto-enable setting...</p>
+    {:else if autoEnableError}
+      <p class="result-summary">{autoEnableError}</p>
+    {:else if isAutoEnableSaving}
+      <p class="result-summary">Saving auto-enable setting...</p>
+    {/if}
   </div>
 </section>
 

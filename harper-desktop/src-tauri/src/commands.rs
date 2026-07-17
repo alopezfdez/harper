@@ -28,6 +28,8 @@ pub fn application_message_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool {
         set_auto_update,
         get_hide_dock_icon,
         set_hide_dock_icon,
+        get_auto_enable_new_apps,
+        set_auto_enable_new_apps,
         get_onboarding_complete,
         set_onboarding_complete,
         get_last_update_check,
@@ -124,6 +126,26 @@ async fn set_hide_dock_icon<R: Runtime>(
         .map_err(|error| error.to_string())?;
 
     crate::apply_dock_visibility(&app, hide_dock_icon);
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_auto_enable_new_apps(config: State<'_, Arc<Mutex<Config>>>) -> Result<bool, String> {
+    Ok(config.lock().await.auto_enable_new_apps)
+}
+
+#[tauri::command]
+async fn set_auto_enable_new_apps(
+    auto_enable_new_apps: bool,
+    config: State<'_, Arc<Mutex<Config>>>,
+) -> Result<(), String> {
+    let mut config = config.lock().await;
+    config.auto_enable_new_apps = auto_enable_new_apps;
+    config
+        .save_to_system()
+        .await
+        .map_err(|error| error.to_string())?;
 
     Ok(())
 }

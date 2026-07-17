@@ -32,8 +32,19 @@ onMount(() => {
 		document.body.classList.add('settings-view');
 	}
 
+	// The editor (harper-editor) themes via a `.dark` class rather than media
+	// queries, so mirror the macOS appearance onto the root element live.
+	const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+	const applyColorScheme = () => {
+		document.documentElement.classList.toggle('dark', darkQuery.matches);
+	};
+
+	applyColorScheme();
+	darkQuery.addEventListener('change', applyColorScheme);
+
 	return () => {
 		document.body.classList.remove('settings-view');
+		darkQuery.removeEventListener('change', applyColorScheme);
 	};
 });
 </script>

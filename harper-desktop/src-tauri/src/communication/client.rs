@@ -95,6 +95,17 @@ where
         }
     }
 
+    pub async fn get_auto_enable_new_apps(&mut self) -> Result<bool, ProtocolError> {
+        match self.send_request(Request::GetAutoEnableNewApps).await? {
+            Response::GetAutoEnableNewApps {
+                auto_enable_new_apps,
+            } => Ok(auto_enable_new_apps),
+            _ => Err(ProtocolError::UnexpectedResponse {
+                expected: "GetAutoEnableNewApps",
+            }),
+        }
+    }
+
     pub async fn ignore_lint(&mut self, ignored_lints: &IgnoredLints) -> Result<(), ProtocolError> {
         self.send_ack_request(Request::IgnoreLint {
             ignored_lints: ignored_lints.clone(),

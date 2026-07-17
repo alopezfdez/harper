@@ -33,6 +33,7 @@ pub struct Config {
     pub last_update_check: Option<u64>,
     pub highlighter_service_enabled: bool,
     pub hide_dock_icon: bool,
+    pub auto_enable_new_apps: bool,
     pub onboarding_complete: bool,
 }
 
@@ -55,6 +56,7 @@ impl Config {
             last_update_check: None,
             highlighter_service_enabled: true,
             hide_dock_icon: false,
+            auto_enable_new_apps: false,
             onboarding_complete: false,
         }
     }
@@ -205,6 +207,7 @@ impl Config {
             "last_update_check": self.last_update_check,
             "highlighter_service_enabled": self.highlighter_service_enabled,
             "hide_dock_icon": self.hide_dock_icon,
+            "auto_enable_new_apps": self.auto_enable_new_apps,
             "onboarding_complete": self.onboarding_complete,
         }))
     }
@@ -236,6 +239,8 @@ impl Config {
             )?
             .unwrap_or(true),
             hide_dock_icon: deserialize_optional_field(object, "hide_dock_icon")?.unwrap_or(false),
+            auto_enable_new_apps: deserialize_optional_field(object, "auto_enable_new_apps")?
+                .unwrap_or(false),
             onboarding_complete: deserialize_optional_field(object, "onboarding_complete")?
                 .unwrap_or(false),
         })
@@ -409,11 +414,13 @@ mod tests {
         let mut value =
             serde_json::from_str::<serde_json::Value>(&config.serialize_main().unwrap()).unwrap();
         value.as_object_mut().unwrap().remove("hide_dock_icon");
+        value.as_object_mut().unwrap().remove("auto_enable_new_apps");
         value.as_object_mut().unwrap().remove("onboarding_complete");
 
         let deserialized = Config::deserialize_main(&value.to_string()).unwrap();
 
         assert!(!deserialized.hide_dock_icon);
+        assert!(!deserialized.auto_enable_new_apps);
         assert!(!deserialized.onboarding_complete);
     }
 
@@ -421,11 +428,13 @@ mod tests {
     fn deserialize_main_preserves_new_flags_when_set() {
         let mut config = Config::new();
         config.hide_dock_icon = true;
+        config.auto_enable_new_apps = true;
         config.onboarding_complete = true;
 
         let deserialized = Config::deserialize_main(&config.serialize_main().unwrap()).unwrap();
 
         assert!(deserialized.hide_dock_icon);
+        assert!(deserialized.auto_enable_new_apps);
         assert!(deserialized.onboarding_complete);
     }
 

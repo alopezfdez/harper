@@ -494,6 +494,8 @@ pub fn run_highlighter(has_parent: bool) {
     let user_dictionary = Rc::new(RefCell::new(startup_config.mutable_dictionary));
     let dialect = Rc::new(RefCell::new(startup_config.dialect));
     let integrations = Arc::new(StdMutex::new(startup_config.integrations));
+    let auto_enable_new_apps = Arc::new(StdMutex::new(startup_config.auto_enable_new_apps));
+    let (auto_enable_tx, auto_enable_rx) = std::sync::mpsc::channel::<String>();
     let debounce_ms = Rc::new(RefCell::new(startup_config.debounce_ms));
     let linter = Rc::new(RefCell::new(startup_linter));
 
@@ -520,12 +522,15 @@ pub fn run_highlighter(has_parent: bool) {
 
     let refresh_client = client.clone();
     let refresh_runtime = sync_runtime.clone();
-    let refresh_ignored_lints = ignored_lints.clone();
-    let refresh_user_dictionary = user_dictionary.clone();
-    let refresh_dialect = dialect.clone();
-    let refresh_integrations = integrations.clone();
-    let refresh_debounce_ms = debounce_ms.clone();
-    let refresh_linter = linter.clone();
+    let refresh_state = HighlighterSharedState {
+        ignored_lints: ignored_lints.clone(),
+        user_dictionary: user_dictionary.clone(),
+        dialect: dialect.clone(),
+        integrations: integrations.clone(),
+        auto_enable_new_apps: auto_enable_new_apps.clone(),
+        debounce_ms: debounce_ms.clone(),
+        linter: linter.clone(),
+    };
 
     let lint_text = move |text: &str| {
         let debounce_ms = *lint_debounce_ms.borrow();
@@ -582,6 +587,7 @@ pub fn run_highlighter(has_parent: bool) {
             last_update_check: None,
             highlighter_service_enabled: true,
             hide_dock_icon: false,
+            auto_enable_new_apps: false,
             onboarding_complete: false,
         };
         *dictionary_linter.borrow_mut() = config.create_linter();
@@ -605,25 +611,30 @@ pub fn run_highlighter(has_parent: bool) {
             return;
         }
 
+        // Persist apps the broker auto-enabled before refetching, so the fresh
+        // integration list already includes them and they aren't lost.
+        while let Ok(bundle_id) = auto_enable_rx.try_recv() {
+            if let Err(error) =
+                refresh_runtime.block_on(refresh_client.borrow_mut().add_integration(&bundle_id))
+            {
+                eprintln!("failed to persist auto-enabled app {bundle_id}: {error}");
+            }
+        }
+
         match fetch_highlighter_config(&mut refresh_client.borrow_mut(), &refresh_runtime) {
-            Ok(config) => apply_highlighter_config(
-                config,
-                &refresh_ignored_lints,
-                &refresh_user_dictionary,
-                &refresh_dialect,
-                &refresh_integrations,
-                &refresh_debounce_ms,
-                &refresh_linter,
-            ),
+            Ok(config) => apply_highlighter_config(config, &refresh_state),
             Err(error) => eprintln!("failed to refresh highlighter config: {error}"),
         }
     };
 
     #[cfg(target_os = "macos")]
-    let broker = mac_broker::MacBroker::new(integrations);
+    let broker = mac_broker::MacBroker::new(integrations, auto_enable_new_apps, auto_enable_tx);
 
     #[cfg(not(target_os = "macos"))]
-    let broker = os_broker::NoopBroker;
+    let broker = {
+        let _ = (auto_enable_new_apps, auto_enable_tx);
+        os_broker::NoopBroker
+    };
 
     if let Err(error) = Highlighter::new(
         broker,
@@ -650,6 +661,7 @@ fn fetch_highlighter_config(
         let lint_config = client.get_lint_config().await?;
         let integrations = client.get_integrations().await?;
         let debounce_ms = client.get_debounce_ms().await?;
+        let auto_enable_new_apps = client.get_auto_enable_new_apps().await?;
 
         Ok(Config {
             dialect,
@@ -662,28 +674,36 @@ fn fetch_highlighter_config(
             last_update_check: None,
             highlighter_service_enabled: true,
             hide_dock_icon: false,
+            auto_enable_new_apps,
             onboarding_complete: false,
         })
     })
 }
 
-fn apply_highlighter_config(
-    config: Config,
-    ignored_lints: &Rc<RefCell<IgnoredLints>>,
-    user_dictionary: &Rc<RefCell<MutableDictionary>>,
-    dialect: &Rc<RefCell<Dialect>>,
-    integrations: &Arc<StdMutex<Vec<Integration>>>,
-    debounce_ms: &Rc<RefCell<u64>>,
-    linter: &Rc<RefCell<LintGroup>>,
-) {
+/// Shared highlighter state refreshed from the parent process's config.
+struct HighlighterSharedState {
+    ignored_lints: Rc<RefCell<IgnoredLints>>,
+    user_dictionary: Rc<RefCell<MutableDictionary>>,
+    dialect: Rc<RefCell<Dialect>>,
+    integrations: Arc<StdMutex<Vec<Integration>>>,
+    auto_enable_new_apps: Arc<StdMutex<bool>>,
+    debounce_ms: Rc<RefCell<u64>>,
+    linter: Rc<RefCell<LintGroup>>,
+}
+
+fn apply_highlighter_config(config: Config, state: &HighlighterSharedState) {
     let linter_config = config.create_linter();
-    *ignored_lints.borrow_mut() = config.ignored_lints;
-    *user_dictionary.borrow_mut() = config.mutable_dictionary;
-    *dialect.borrow_mut() = config.dialect;
-    match integrations.lock() {
+    *state.ignored_lints.borrow_mut() = config.ignored_lints;
+    *state.user_dictionary.borrow_mut() = config.mutable_dictionary;
+    *state.dialect.borrow_mut() = config.dialect;
+    match state.integrations.lock() {
         Ok(mut integrations) => *integrations = config.integrations,
         Err(error) => eprintln!("failed to update integrations: {error}"),
     }
-    *debounce_ms.borrow_mut() = config.debounce_ms;
-    *linter.borrow_mut() = linter_config;
+    match state.auto_enable_new_apps.lock() {
+        Ok(mut auto_enable_new_apps) => *auto_enable_new_apps = config.auto_enable_new_apps,
+        Err(error) => eprintln!("failed to update auto-enable setting: {error}"),
+    }
+    *state.debounce_ms.borrow_mut() = config.debounce_ms;
+    *state.linter.borrow_mut() = linter_config;
 }

@@ -68,6 +68,9 @@ where
             Request::GetIntegrations => Response::GetIntegrations {
                 integrations: self.config.lock().await.integrations.clone(),
             },
+            Request::GetAutoEnableNewApps => Response::GetAutoEnableNewApps {
+                auto_enable_new_apps: self.config.lock().await.auto_enable_new_apps,
+            },
             Request::SetLintConfig { config } => {
                 let mut stored_config = self.config.lock().await;
                 stored_config.lint_config = config.clone();

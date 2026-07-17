@@ -289,6 +289,91 @@ pub(crate) fn is_ei_ie_misspelling(a: &[char], b: &[char]) -> bool {
     found_ei_ie
 }
 
+/// Returns the QWERTY keys adjacent to the given key, or an empty string for
+/// characters outside the letter area.
+fn qwerty_neighbors(key: char) -> &'static str {
+    match key {
+        'q' => "wa",
+        'w' => "qeasd",
+        'e' => "wrsdf",
+        'r' => "etdfg",
+        't' => "ryfgh",
+        'y' => "tughj",
+        'u' => "yihjk",
+        'i' => "uojkl",
+        'o' => "ipkl",
+        'p' => "ol",
+        'a' => "qwszx",
+        's' => "awedzxc",
+        'd' => "serfxcv",
+        'f' => "drtgcvb",
+        'g' => "ftyhvbn",
+        'h' => "gyujbnm",
+        'j' => "huiknm",
+        'k' => "jiolm",
+        'l' => "kop",
+        'z' => "asx",
+        'x' => "zsdc",
+        'c' => "xdfv",
+        'v' => "cfgb",
+        'b' => "vghn",
+        'n' => "bhjm",
+        'm' => "njk",
+        _ => "",
+    }
+}
+
+/// Returns whether the two words differ by exactly one substituted character
+/// that is interior to the word (not the first or last letter) and whose keys
+/// are adjacent on a QWERTY keyboard.
+///
+/// E.g. "hiw" for "how" ('i' and 'o' are neighbors), a far likelier typo than
+/// "haw" ('i' and 'a' are not). Boundary letters are excluded because people
+/// type the first and last letters of a word far more reliably.
+pub(crate) fn is_interior_adjacent_key_substitution(a: &[char], b: &[char]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+
+    let mut substitution: Option<(usize, char, char)> = None;
+
+    for (index, (&a_char, &b_char)) in a.iter().zip(b.iter()).enumerate() {
+        if a_char.eq_ignore_ascii_case(&b_char) {
+            continue;
+        }
+
+        if substitution.is_some() {
+            return false; // More than one differing character
+        }
+
+        substitution = Some((
+            index,
+            a_char.to_ascii_lowercase(),
+            b_char.to_ascii_lowercase(),
+        ));
+    }
+
+    match substitution {
+        Some((index, typed, intended)) => {
+            index > 0 && index < a.len() - 1 && qwerty_neighbors(typed).contains(intended)
+        }
+        None => false,
+    }
+}
+
+/// Returns whether the dictionary metadata carries any part-of-speech
+/// information. Junk or highly obscure entries typically have none.
+fn has_part_of_speech(metadata: &crate::DictWordMetadata) -> bool {
+    metadata.noun.is_some()
+        || metadata.pronoun.is_some()
+        || metadata.verb.is_some()
+        || metadata.adjective.is_some()
+        || metadata.adverb.is_some()
+        || metadata.conjunction.is_some()
+        || metadata.determiner.is_some()
+        || metadata.preposition
+}
+
 /// Scores a possible spelling suggestion based on possible relevance to the user.
 ///
 /// Lower = better.
@@ -341,6 +426,18 @@ fn score_suggestion(misspelled_word: &[char], sug: &FuzzyMatchResult) -> i32 {
     // Boost common words.
     if sug.metadata.common && sug.metadata.derived_from.is_none() {
         score -= 4;
+    }
+
+    // A single interior substitution between adjacent keyboard keys is a far
+    // likelier typo than one between distant keys, so break ties in its favor.
+    // Restricted to words with part-of-speech metadata so that obscure
+    // dictionary entries (which typically lack it) cannot ride the bonus past
+    // everyday words.
+    if sug.edit_distance == 1
+        && has_part_of_speech(&sug.metadata)
+        && is_interior_adjacent_key_substitution(misspelled_word, sug.word)
+    {
+        score -= 3;
     }
 
     // For turning words into contractions.
@@ -524,6 +621,67 @@ mod tests {
     #[test]
     fn spellcheck_aout() {
         assert_suggests_correction("aout", "about");
+    }
+
+    #[test]
+    fn spellcheck_fll() {
+        // Guards against obscure no-part-of-speech entries (like `fol`)
+        // outranking everyday words via the adjacent-key bonus.
+        assert_suggests_correction("fll", "fill");
+    }
+
+    #[test]
+    fn spellcheck_hiw() {
+        // `i` and `o` are adjacent on a QWERTY keyboard, so `how` should be
+        // preferred over alphabetically-earlier candidates like `haw`.
+        assert_suggests_correction("hiw", "how");
+    }
+
+    #[test]
+    fn adjacent_key_substitution_detects_interior_neighbors() {
+        use super::is_interior_adjacent_key_substitution;
+
+        let to_chars = |word: &str| word.chars().collect::<Vec<_>>();
+
+        // i/o are neighbors and interior; case-insensitive.
+        assert!(is_interior_adjacent_key_substitution(
+            &to_chars("hiw"),
+            &to_chars("how")
+        ));
+        assert!(is_interior_adjacent_key_substitution(
+            &to_chars("Hiw"),
+            &to_chars("How")
+        ));
+        // i/a are not neighbors.
+        assert!(!is_interior_adjacent_key_substitution(
+            &to_chars("hiw"),
+            &to_chars("haw")
+        ));
+        // w/d are neighbors but the substitution is at the last letter.
+        assert!(!is_interior_adjacent_key_substitution(
+            &to_chars("hiw"),
+            &to_chars("hid")
+        ));
+        // t/h are neighbors but the substitution is at the first letter.
+        assert!(!is_interior_adjacent_key_substitution(
+            &to_chars("tere"),
+            &to_chars("here")
+        ));
+        // Identical words have no substitution.
+        assert!(!is_interior_adjacent_key_substitution(
+            &to_chars("how"),
+            &to_chars("how")
+        ));
+        // Length differences are not substitutions.
+        assert!(!is_interior_adjacent_key_substitution(
+            &to_chars("hiw"),
+            &to_chars("hi")
+        ));
+        // More than one differing character is not a single substitution.
+        assert!(!is_interior_adjacent_key_substitution(
+            &to_chars("hiw"),
+            &to_chars("bow")
+        ));
     }
 
     #[test]

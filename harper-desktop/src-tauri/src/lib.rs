@@ -611,6 +611,15 @@ pub fn run_highlighter(has_parent: bool) {
             return;
         }
 
+        // A highlighter that outlives its parent keeps drawing stale overlays
+        // that swallow clicks, so exit as soon as we are orphaned (re-parented
+        // to PID 1 on Unix).
+        #[cfg(unix)]
+        if std::os::unix::process::parent_id() == 1 {
+            eprintln!("parent process exited; shutting down highlighter");
+            std::process::exit(0);
+        }
+
         // Persist apps the broker auto-enabled before refetching, so the fresh
         // integration list already includes them and they aren't lost.
         while let Ok(bundle_id) = auto_enable_rx.try_recv() {

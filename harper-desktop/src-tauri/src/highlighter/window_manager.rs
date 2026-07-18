@@ -22,15 +22,17 @@ use crate::rect::ActionableLint;
 // starved input handling (unclickable suggestion popups). 200ms keeps
 // highlights feeling live while leaving the loop idle for interaction;
 // redraws and cursor hit-testing remain event-driven and unthrottled.
-const DEFAULT_READ_INTERVAL: Duration = Duration::from_millis(200);
+const DEFAULT_READ_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Upper bound for the adaptive read interval, so extremely slow accessibility
 /// trees still get a highlight refresh every couple of seconds.
 const MAX_READ_INTERVAL: Duration = Duration::from_secs(2);
 
-/// The next read waits at least this multiple of the previous read's duration,
-/// capping the share of wall time spent inside accessibility reads at ~25%.
-const READ_DUTY_CYCLE_FACTOR: u32 = 4;
+/// The next read waits at least this multiple of the previous read's duration.
+/// Reads are skipped entirely while the user hovers a highlight or popup, so
+/// this can stay aggressive for snappy highlight updates without risking
+/// unresponsive clicks.
+const READ_DUTY_CYCLE_FACTOR: u32 = 2;
 const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Owns the winit event loop and the overlay windows created for each monitor.
@@ -175,6 +177,10 @@ impl WindowManagerApp {
     /// read duty cycle and keeps it responsive to clicks no matter how slow
     /// the focused app's accessibility tree is.
     fn read_rect_updates(&mut self) {
+        if let Some(window) = self.windows.first() {
+            self.render_state.set_dark_mode(window.is_dark());
+        }
+
         let started_at = Instant::now();
         let rects = self.os_broker.get_boxes(self.lint_text.as_mut());
         let read_duration = started_at.elapsed();

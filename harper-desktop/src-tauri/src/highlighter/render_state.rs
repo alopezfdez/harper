@@ -10,11 +10,61 @@ use crate::{
     rect::{ActionableLint, Rect},
 };
 
-const CARD_WIDTH: f32 = 440.0;
-const CARD_HEIGHT: f32 = 178.0;
-const CARD_OFFSET_Y: f32 = 8.0;
-const HEADER_HEIGHT: f32 = 46.0;
-const FOOTER_HEIGHT: f32 = 43.0;
+const CARD_WIDTH: f32 = 360.0;
+const CARD_HEIGHT: f32 = 148.0;
+const CARD_OFFSET_Y: f32 = 6.0;
+const HEADER_HEIGHT: f32 = 38.0;
+const FOOTER_HEIGHT: f32 = 36.0;
+
+/// Palette for the suggestion popup, resolved from the system appearance so
+/// the overlay matches macOS light and dark modes.
+#[derive(Debug, Clone, Copy)]
+struct Theme {
+    card_bg: egui::Color32,
+    card_stroke: egui::Color32,
+    footer_bg: egui::Color32,
+    text_primary: egui::Color32,
+    text_secondary: egui::Color32,
+    icon: egui::Color32,
+    icon_hover: egui::Color32,
+    icon_hover_bg: egui::Color32,
+    code_bg: egui::Color32,
+    shadow: egui::Color32,
+}
+
+impl Theme {
+    fn resolve(dark: bool) -> Self {
+        if dark {
+            // Cool slate surface with the lint color as the accent, echoing
+            // modern dark suggestion cards.
+            Self {
+                card_bg: hex(0x30, 0x32, 0x40),
+                card_stroke: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                footer_bg: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 8),
+                text_primary: hex(0xe8, 0xea, 0xf2),
+                text_secondary: hex(0xa9, 0xad, 0xbd),
+                icon: hex(0x8f, 0x93, 0xa3),
+                icon_hover: hex(0xe8, 0xea, 0xf2),
+                icon_hover_bg: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                code_bg: hex(0x3a, 0x3d, 0x4c),
+                shadow: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+            }
+        } else {
+            Self {
+                card_bg: hex(0xff, 0xfd, 0xfa),
+                card_stroke: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 20),
+                footer_bg: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 5),
+                text_primary: hex(0x0a, 0x0a, 0x0a),
+                text_secondary: hex(0x4b, 0x55, 0x63),
+                icon: hex(0x6b, 0x72, 0x80),
+                icon_hover: hex(0x00, 0x00, 0x00),
+                icon_hover_bg: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 15),
+                code_bg: hex(0xf3, 0xf4, 0xf6),
+                shadow: egui::Color32::from_rgba_unmultiplied(20, 12, 2, 56),
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitTarget {
@@ -72,6 +122,10 @@ pub struct RenderState {
 
     /// Called when the user disables the rule that produced the selected lint.
     disable_rule: DisableRule,
+
+    /// Whether the popup should render with the dark palette. Updated by the
+    /// window manager from the system appearance.
+    dark_mode: bool,
 }
 
 impl RenderState {
@@ -90,9 +144,16 @@ impl RenderState {
             ignore_lint,
             add_to_dictionary,
             disable_rule,
+            dark_mode: false,
         };
         state.set_rects(rects);
         state
+    }
+
+    /// Follows the system appearance; called by the window manager whenever it
+    /// re-checks the OS setting.
+    pub fn set_dark_mode(&mut self, dark_mode: bool) {
+        self.dark_mode = dark_mode;
     }
 
     /// Replaces the accessibility-derived lint geometry while preventing a popup from pointing at a
@@ -158,8 +219,10 @@ impl RenderState {
             let rect = positioned_lint.rect;
             let lint = positioned_lint.lint.clone();
             let source_text = positioned_lint.source_text.clone();
+            let theme = Theme::resolve(self.dark_mode);
 
-            match render_lint_card(ui, &rect, &lint, &source_text, &mut self.markdown_cache) {
+            match render_lint_card(ui, &rect, &lint, &source_text, &mut self.markdown_cache, theme)
+            {
                 Some(LintCardAction::Close) => self.close_popup(),
                 Some(LintCardAction::ApplySuggestion(suggestion)) => {
                     if let Some(actionable_lint) = self.rects.get_mut(index) {
@@ -243,6 +306,7 @@ fn render_lint_card(
     lint: &Lint,
     source_text: &str,
     markdown_cache: &mut CommonMarkCache,
+    theme: Theme,
 ) -> Option<LintCardAction> {
     let popup_rect = popup_rect_for_lint(rect);
 
@@ -253,27 +317,24 @@ fn render_lint_card(
             let mut action = None;
 
             egui::Frame::new()
-                .fill(hex(0xff, 0xfd, 0xfa))
-                .stroke(egui::Stroke::new(
-                    1.0_f32,
-                    egui::Color32::from_rgba_unmultiplied(0, 0, 0, 20),
-                ))
+                .fill(theme.card_bg)
+                .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
                 .corner_radius(egui::CornerRadius::same(12))
                 .inner_margin(egui::Margin::same(0))
                 .shadow(egui::Shadow {
-                    offset: [0, 14],
-                    blur: 32,
+                    offset: [0, 10],
+                    blur: 24,
                     spread: 0,
-                    color: egui::Color32::from_rgba_unmultiplied(20, 12, 2, 56),
+                    color: theme.shadow,
                 })
                 .show(ui, |ui| {
                     ui.set_width(CARD_WIDTH);
                     ui.set_min_height(CARD_HEIGHT);
                     ui.set_max_height(CARD_HEIGHT);
 
-                    render_popover_header(ui, lint, &mut action);
-                    render_popover_body(ui, lint, markdown_cache, &mut action);
-                    render_popover_footer(ui, lint, source_text, &mut action);
+                    render_popover_header(ui, lint, &mut action, theme);
+                    render_popover_body(ui, lint, markdown_cache, &mut action, theme);
+                    render_popover_footer(ui, lint, source_text, &mut action, theme);
                 });
             action
         })
@@ -281,33 +342,37 @@ fn render_lint_card(
 }
 
 /// Renders the top bar from the prototype, including no-op utility icons and the real close action.
-fn render_popover_header(ui: &mut egui::Ui, lint: &Lint, action: &mut Option<LintCardAction>) {
-    let style = popup_style_for_lint_kind(lint.lint_kind);
+fn render_popover_header(
+    ui: &mut egui::Ui,
+    lint: &Lint,
+    action: &mut Option<LintCardAction>,
+    theme: Theme,
+) {
+    let style = popup_style_for_lint_kind(lint.lint_kind, theme);
 
     egui::Frame::new()
-        .fill(blend(style.background, hex(0xff, 0xfd, 0xfa), 0.42))
-        .stroke(egui::Stroke::new(
-            1.0_f32,
-            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 15),
-        ))
+        .fill(blend(style.background, theme.card_bg, 0.42))
+        .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
         .corner_radius(egui::CornerRadius {
             nw: 12,
             ne: 12,
             sw: 0,
             se: 0,
         })
-        .inner_margin(egui::Margin::symmetric(10, 10))
+        .inner_margin(egui::Margin::symmetric(8, 7))
         .show(ui, |ui| {
-            ui.set_width(CARD_WIDTH - 20.0);
-            ui.set_height(HEADER_HEIGHT - 20.0);
+            ui.set_width(CARD_WIDTH - 16.0);
+            ui.set_height(HEADER_HEIGHT - 14.0);
             ui.horizontal(|ui| {
                 lint_kind_badge(ui, lint, style);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(ui, Glyph::Close, "Close this suggestion popup.").clicked() {
+                    if icon_button(ui, Glyph::Close, "Close this suggestion popup.", theme)
+                        .clicked()
+                    {
                         *action = Some(LintCardAction::Close);
                     }
-                    icon_button(ui, Glyph::Settings, "Open Harper settings.");
-                    if icon_button(ui, Glyph::Disable, "Disable this rule.").clicked() {
+                    icon_button(ui, Glyph::Settings, "Open Harper settings.", theme);
+                    if icon_button(ui, Glyph::Disable, "Disable this rule.", theme).clicked() {
                         *action = Some(LintCardAction::DisableRule);
                     }
                 });
@@ -321,24 +386,27 @@ fn render_popover_body(
     lint: &Lint,
     markdown_cache: &mut CommonMarkCache,
     action: &mut Option<LintCardAction>,
+    theme: Theme,
 ) {
     egui::Frame::new()
-        .fill(hex(0xff, 0xfd, 0xfa))
-        .inner_margin(egui::Margin::symmetric(16, 12))
+        .fill(theme.card_bg)
+        .inner_margin(egui::Margin::symmetric(12, 9))
         .show(ui, |ui| {
-            ui.set_width(CARD_WIDTH - 32.0);
-            ui.set_min_height(CARD_HEIGHT - HEADER_HEIGHT - FOOTER_HEIGHT - 24.0);
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            ui.set_width(CARD_WIDTH - 24.0);
+            ui.set_min_height(CARD_HEIGHT - HEADER_HEIGHT - FOOTER_HEIGHT - 18.0);
+            ui.spacing_mut().item_spacing = egui::vec2(7.0, 7.0);
 
-            render_lint_message(ui, markdown_cache, &lint.message);
+            render_lint_message(ui, markdown_cache, &lint.message, theme);
 
             if !lint.suggestions.is_empty() {
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(7.0, 7.0);
 
                     for (index, suggestion) in lint.suggestions.iter().enumerate() {
-                        if suggestion_option(ui, lint.lint_kind, suggestion, index == 0).clicked() {
+                        if suggestion_option(ui, lint.lint_kind, suggestion, index == 0, theme)
+                            .clicked()
+                        {
                             *action = Some(LintCardAction::ApplySuggestion(suggestion.clone()));
                         }
                     }
@@ -354,17 +422,15 @@ fn render_popover_footer(
     lint: &Lint,
     source_text: &str,
     action: &mut Option<LintCardAction>,
+    theme: Theme,
 ) {
     egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(0, 0, 0, 5))
-        .stroke(egui::Stroke::new(
-            1.0_f32,
-            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 15),
-        ))
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .fill(theme.footer_bg)
+        .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
+        .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
-            ui.set_width(CARD_WIDTH - 20.0);
-            ui.set_height(FOOTER_HEIGHT - 16.0);
+            ui.set_width(CARD_WIDTH - 16.0);
+            ui.set_height(FOOTER_HEIGHT - 12.0);
             ui.horizontal(|ui| {
                 if is_spelling_kind(lint.lint_kind) {
                     let source_chars = source_text.chars().collect::<Vec<_>>();
@@ -374,6 +440,7 @@ fn render_popover_footer(
                         Some(Glyph::Plus),
                         "Add to dictionary",
                         format!("Add \"{word}\" to your personal dictionary."),
+                        theme,
                     )
                     .clicked()
                     {
@@ -381,7 +448,8 @@ fn render_popover_footer(
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ghost_button(ui, None, "Dismiss", "Ignore this suggestion").clicked() {
+                    if ghost_button(ui, None, "Dismiss", "Ignore this suggestion", theme).clicked()
+                    {
                         *action = Some(LintCardAction::IgnoreLint);
                     }
                 });
@@ -391,12 +459,12 @@ fn render_popover_footer(
 
 /// Renders Harper's markdown-formatted lint message in the popup instead of showing raw markdown
 /// markers to the user.
-fn render_lint_message(ui: &mut egui::Ui, cache: &mut CommonMarkCache, message: &str) {
+fn render_lint_message(ui: &mut egui::Ui, cache: &mut CommonMarkCache, message: &str, theme: Theme) {
     ui.scope(|ui| {
-        ui.visuals_mut().code_bg_color = hex(0xf3, 0xf4, 0xf6);
-        ui.visuals_mut().extreme_bg_color = hex(0xf8, 0xfa, 0xfc);
-        ui.visuals_mut().override_text_color = Some(hex(0x37, 0x41, 0x51));
-        ui.visuals_mut().text_edit_bg_color = Some(hex(0xf8, 0xfa, 0xfc));
+        ui.visuals_mut().code_bg_color = theme.code_bg;
+        ui.visuals_mut().extreme_bg_color = theme.code_bg;
+        ui.visuals_mut().override_text_color = Some(theme.text_secondary);
+        ui.visuals_mut().text_edit_bg_color = Some(theme.code_bg);
         CommonMarkViewer::new()
             .default_width(Some(ui.available_width() as usize))
             .show(ui, cache, message);
@@ -433,26 +501,27 @@ fn suggestion_option(
     lint_kind: LintKind,
     suggestion: &Suggestion,
     primary: bool,
+    theme: Theme,
 ) -> egui::Response {
     let lint_color = lint_kind_color32(lint_kind);
     let fill = if primary {
         lint_color
     } else {
-        blend(lint_color, hex(0xff, 0xfd, 0xfa), 0.88)
+        blend(lint_color, theme.card_bg, 0.88)
     };
     let text_color = if primary {
         hex(0xff, 0xfd, 0xfa)
     } else {
-        hex(0x0a, 0x0a, 0x0a)
+        theme.text_primary
     };
     let stroke = if primary {
         egui::Stroke::NONE
     } else {
-        egui::Stroke::new(1.0_f32, blend(lint_color, hex(0xff, 0xfd, 0xfa), 0.64))
+        egui::Stroke::new(1.0_f32, blend(lint_color, theme.card_bg, 0.64))
     };
 
     ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(16.0, 10.0);
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 7.0);
         let stroke_width = stroke.width;
         ui.visuals_mut().widgets.inactive.expansion = 0.0;
         ui.visuals_mut().widgets.hovered.expansion = 0.0;
@@ -463,38 +532,38 @@ fn suggestion_option(
 
         let button = egui::Button::new(
             egui::RichText::new(suggestion_text(suggestion))
-                .size(13.5)
+                .size(12.5)
                 .color(text_color),
         )
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(8))
-        .min_size(egui::vec2(0.0, 38.0));
+        .corner_radius(egui::CornerRadius::same(7))
+        .min_size(egui::vec2(0.0, 30.0));
 
-        hover_text(ui.add(button), suggestion_hover_text(suggestion))
+        hover_text(ui.add(button), suggestion_hover_text(suggestion), theme)
     })
     .inner
 }
 
 /// Renders the prototype's square icon-only controls without coupling their visual treatment to any
 /// behavior beyond the response returned to the caller.
-fn icon_button(ui: &mut egui::Ui, glyph: Glyph, text: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+fn icon_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, theme: Theme) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
     let background = if response.hovered() {
-        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 15)
+        theme.icon_hover_bg
     } else {
         egui::Color32::TRANSPARENT
     };
     let color = if response.hovered() {
-        hex(0x00, 0x00, 0x00)
+        theme.icon_hover
     } else {
-        hex(0x6b, 0x72, 0x80)
+        theme.icon
     };
 
-    ui.painter().rect_filled(rect, 6.0, background);
-    draw_glyph(ui, rect.shrink(6.0), glyph, color);
+    ui.painter().rect_filled(rect, 5.0, background);
+    draw_glyph(ui, rect.shrink(5.0), glyph, color);
 
-    hover_text(response, text)
+    hover_text(response, text, theme)
 }
 
 /// Renders footer controls as no-op buttons so future actions can be wired without changing layout.
@@ -503,6 +572,7 @@ fn ghost_button(
     glyph: Option<Glyph>,
     label: &str,
     text: impl Into<String>,
+    theme: Theme,
 ) -> egui::Response {
     let label = if glyph.is_some() {
         format!("+ {label}")
@@ -511,50 +581,51 @@ fn ghost_button(
     };
 
     ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(8.0, 6.0);
+        ui.spacing_mut().button_padding = egui::vec2(7.0, 5.0);
         let response = ui.add(
             egui::Button::new(
                 egui::RichText::new(label)
-                    .size(12.0)
-                    .color(hex(0x4b, 0x55, 0x63)),
+                    .size(11.5)
+                    .color(theme.text_secondary),
             )
             .fill(egui::Color32::TRANSPARENT)
             .stroke(egui::Stroke::NONE)
             .corner_radius(egui::CornerRadius::same(6)),
         );
 
-        hover_text(response, text)
+        hover_text(response, text, theme)
     })
     .inner
 }
 
 /// Applies tooltip styling that visually belongs with the suggestion popup instead of egui defaults.
-fn hover_text(response: egui::Response, hover_text: impl Into<String>) -> egui::Response {
+fn hover_text(
+    response: egui::Response,
+    hover_text: impl Into<String>,
+    theme: Theme,
+) -> egui::Response {
     let hover_text = hover_text.into();
 
     let mut tooltip = egui::Tooltip::for_enabled(&response);
     tooltip.popup = tooltip.popup.frame(
         egui::Frame::new()
-            .fill(hex(0xff, 0xfd, 0xfa))
-            .stroke(egui::Stroke::new(
-                1.0_f32,
-                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 20),
-            ))
+            .fill(theme.card_bg)
+            .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
             .corner_radius(egui::CornerRadius::same(8))
             .inner_margin(egui::Margin::symmetric(8, 6))
             .shadow(egui::Shadow {
                 offset: [0, 8],
                 blur: 18,
                 spread: 0,
-                color: egui::Color32::from_rgba_unmultiplied(20, 12, 2, 42),
+                color: theme.shadow,
             }),
     );
     tooltip.show(|ui| {
         ui.set_max_width(260.0);
         ui.label(
             egui::RichText::new(hover_text)
-                .size(12.0)
-                .color(hex(0x4b, 0x55, 0x63)),
+                .size(11.5)
+                .color(theme.text_secondary),
         );
     });
 
@@ -654,8 +725,18 @@ fn is_spelling_kind(lint_kind: LintKind) -> bool {
     }
 }
 
-fn popup_style_for_lint_kind(lint_kind: LintKind) -> PopupStyle {
+fn popup_style_for_lint_kind(lint_kind: LintKind, theme: Theme) -> PopupStyle {
     let color = lint_kind_color32(lint_kind);
+
+    // Dark mode derives its palette from the lint color instead of the light
+    // pastel table, keeping the tint while staying on the dark surface.
+    if theme.card_bg.r() < 0x80 {
+        return PopupStyle {
+            color,
+            background: blend(color, theme.card_bg, 0.78),
+            foreground: blend(color, egui::Color32::WHITE, 0.45),
+        };
+    }
 
     match lint_kind {
         LintKind::Eggcorn | LintKind::Malapropism | LintKind::Spelling | LintKind::Typo => {

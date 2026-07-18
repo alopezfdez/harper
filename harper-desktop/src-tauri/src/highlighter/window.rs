@@ -88,6 +88,12 @@ impl Window {
         self.inner.id()
     }
 
+    /// Whether the OS reports a dark appearance for this window, used to match
+    /// the popup theme to the system.
+    pub fn is_dark(&self) -> bool {
+        matches!(self.inner.theme(), Some(winit::window::Theme::Dark))
+    }
+
     pub fn request_redraw(&self) {
         self.inner.request_redraw();
     }

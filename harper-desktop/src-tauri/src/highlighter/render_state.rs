@@ -10,11 +10,12 @@ use crate::{
     rect::{ActionableLint, Rect},
 };
 
-const CARD_WIDTH: f32 = 360.0;
-const CARD_HEIGHT: f32 = 148.0;
+const CARD_WIDTH: f32 = 412.0;
+const CARD_HEIGHT: f32 = 164.0;
 const CARD_OFFSET_Y: f32 = 6.0;
-const HEADER_HEIGHT: f32 = 38.0;
-const FOOTER_HEIGHT: f32 = 36.0;
+const HEADER_HEIGHT: f32 = 40.0;
+const FOOTER_HEIGHT: f32 = 34.0;
+const CARD_RADIUS: u8 = 17;
 
 /// Palette for the suggestion popup, resolved from the system appearance so
 /// the overlay matches macOS light and dark modes.
@@ -22,6 +23,7 @@ const FOOTER_HEIGHT: f32 = 36.0;
 struct Theme {
     card_bg: egui::Color32,
     card_stroke: egui::Color32,
+    divider: egui::Color32,
     footer_bg: egui::Color32,
     text_primary: egui::Color32,
     text_secondary: egui::Color32,
@@ -30,37 +32,44 @@ struct Theme {
     icon_hover_bg: egui::Color32,
     code_bg: egui::Color32,
     shadow: egui::Color32,
+    /// Whether the dark palette is active; a few accent decisions (like text
+    /// on accent-filled buttons) depend on it.
+    dark: bool,
 }
 
 impl Theme {
     fn resolve(dark: bool) -> Self {
         if dark {
-            // Cool slate surface with the lint color as the accent, echoing
-            // modern dark suggestion cards.
+            // "Slim" overlay design: slate card, hairline dividers, accents
+            // taken from the lint color.
             Self {
-                card_bg: hex(0x30, 0x32, 0x40),
-                card_stroke: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 30),
-                footer_bg: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 8),
-                text_primary: hex(0xe8, 0xea, 0xf2),
-                text_secondary: hex(0xa9, 0xad, 0xbd),
-                icon: hex(0x8f, 0x93, 0xa3),
-                icon_hover: hex(0xe8, 0xea, 0xf2),
-                icon_hover_bg: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 26),
-                code_bg: hex(0x3a, 0x3d, 0x4c),
-                shadow: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+                card_bg: hex(0x2d, 0x2d, 0x38),
+                card_stroke: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                divider: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                footer_bg: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 36),
+                text_primary: hex(0xe8, 0xe8, 0xef),
+                text_secondary: hex(0x8f, 0x8f, 0x9d),
+                icon: hex(0x9a, 0x9a, 0xa8),
+                icon_hover: hex(0xf0, 0xf0, 0xf4),
+                icon_hover_bg: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                code_bg: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                shadow: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+                dark: true,
             }
         } else {
             Self {
                 card_bg: hex(0xff, 0xfd, 0xfa),
                 card_stroke: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 20),
-                footer_bg: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 5),
-                text_primary: hex(0x0a, 0x0a, 0x0a),
-                text_secondary: hex(0x4b, 0x55, 0x63),
-                icon: hex(0x6b, 0x72, 0x80),
-                icon_hover: hex(0x00, 0x00, 0x00),
+                divider: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 18),
+                footer_bg: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 10),
+                text_primary: hex(0x1a, 0x1a, 0x20),
+                text_secondary: hex(0x6b, 0x6b, 0x78),
+                icon: hex(0x8a, 0x8a, 0x96),
+                icon_hover: hex(0x1a, 0x1a, 0x20),
                 icon_hover_bg: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 15),
-                code_bg: hex(0xf3, 0xf4, 0xf6),
+                code_bg: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 16),
                 shadow: egui::Color32::from_rgba_unmultiplied(20, 12, 2, 56),
+                dark: false,
             }
         }
     }
@@ -84,7 +93,6 @@ enum LintCardAction {
 #[derive(Debug, Clone, Copy)]
 struct PopupStyle {
     color: egui::Color32,
-    background: egui::Color32,
     foreground: egui::Color32,
 }
 
@@ -319,11 +327,11 @@ fn render_lint_card(
             egui::Frame::new()
                 .fill(theme.card_bg)
                 .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
-                .corner_radius(egui::CornerRadius::same(12))
+                .corner_radius(egui::CornerRadius::same(CARD_RADIUS))
                 .inner_margin(egui::Margin::same(0))
                 .shadow(egui::Shadow {
-                    offset: [0, 10],
-                    blur: 24,
+                    offset: [0, 12],
+                    blur: 28,
                     spread: 0,
                     color: theme.shadow,
                 })
@@ -341,7 +349,15 @@ fn render_lint_card(
         .inner
 }
 
-/// Renders the top bar from the prototype, including no-op utility icons and the real close action.
+/// Draws the 1px hairline separating the card's sections.
+fn divider(ui: &mut egui::Ui, theme: Theme) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme.divider);
+}
+
+/// Renders the slim header: accent dot with halo, uppercase lint-kind label in
+/// the accent color, and the utility icons.
 fn render_popover_header(
     ui: &mut egui::Ui,
     lint: &Lint,
@@ -351,21 +367,35 @@ fn render_popover_header(
     let style = popup_style_for_lint_kind(lint.lint_kind, theme);
 
     egui::Frame::new()
-        .fill(blend(style.background, theme.card_bg, 0.42))
-        .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
-        .corner_radius(egui::CornerRadius {
-            nw: 12,
-            ne: 12,
-            sw: 0,
-            se: 0,
-        })
-        .inner_margin(egui::Margin::symmetric(8, 7))
+        .fill(egui::Color32::TRANSPARENT)
+        .inner_margin(egui::Margin::symmetric(15, 8))
         .show(ui, |ui| {
-            ui.set_width(CARD_WIDTH - 16.0);
-            ui.set_height(HEADER_HEIGHT - 14.0);
+            ui.set_width(CARD_WIDTH - 30.0);
+            ui.set_height(HEADER_HEIGHT - 16.0);
             ui.horizontal(|ui| {
-                lint_kind_badge(ui, lint, style);
+                ui.spacing_mut().item_spacing = egui::vec2(9.0, 0.0);
+
+                // Accent dot with a soft halo ring.
+                let (dot_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                let halo = egui::Color32::from_rgba_unmultiplied(
+                    style.color.r(),
+                    style.color.g(),
+                    style.color.b(),
+                    46,
+                );
+                ui.painter().circle_filled(dot_rect.center(), 7.0, halo);
+                ui.painter().circle_filled(dot_rect.center(), 4.0, style.color);
+
+                ui.label(
+                    egui::RichText::new(spaced_uppercase(&lint.lint_kind.to_string()))
+                        .strong()
+                        .size(11.5_f32)
+                        .color(style.foreground),
+                );
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(3.0, 0.0);
                     if icon_button(ui, Glyph::Close, "Close this suggestion popup.", theme)
                         .clicked()
                     {
@@ -378,6 +408,24 @@ fn render_popover_header(
                 });
             });
         });
+
+    divider(ui, theme);
+}
+
+/// Adds letter-spacing to an uppercase label; egui has no tracking control, so
+/// hair spaces between characters approximate the design's letterspaced caps.
+fn spaced_uppercase(text: &str) -> String {
+    let upper = text.to_uppercase();
+    let mut spaced = String::with_capacity(upper.len() * 2);
+
+    for (index, character) in upper.chars().enumerate() {
+        if index > 0 {
+            spaced.push('\u{200a}');
+        }
+        spaced.push(character);
+    }
+
+    spaced
 }
 
 /// Renders the markdown explanation and horizontal suggestion chip row from the prototype body.
@@ -390,18 +438,18 @@ fn render_popover_body(
 ) {
     egui::Frame::new()
         .fill(theme.card_bg)
-        .inner_margin(egui::Margin::symmetric(12, 9))
+        .inner_margin(egui::Margin::symmetric(15, 12))
         .show(ui, |ui| {
-            ui.set_width(CARD_WIDTH - 24.0);
-            ui.set_min_height(CARD_HEIGHT - HEADER_HEIGHT - FOOTER_HEIGHT - 18.0);
-            ui.spacing_mut().item_spacing = egui::vec2(7.0, 7.0);
+            ui.set_width(CARD_WIDTH - 30.0);
+            ui.set_min_height(CARD_HEIGHT - HEADER_HEIGHT - FOOTER_HEIGHT - 24.0);
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
             render_lint_message(ui, markdown_cache, &lint.message, theme);
 
             if !lint.suggestions.is_empty() {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(7.0, 7.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
                     for (index, suggestion) in lint.suggestions.iter().enumerate() {
                         if suggestion_option(ui, lint.lint_kind, suggestion, index == 0, theme)
@@ -424,13 +472,14 @@ fn render_popover_footer(
     action: &mut Option<LintCardAction>,
     theme: Theme,
 ) {
+    divider(ui, theme);
+
     egui::Frame::new()
         .fill(theme.footer_bg)
-        .stroke(egui::Stroke::new(1.0_f32, theme.card_stroke))
-        .inner_margin(egui::Margin::symmetric(8, 6))
+        .inner_margin(egui::Margin::symmetric(15, 5))
         .show(ui, |ui| {
-            ui.set_width(CARD_WIDTH - 16.0);
-            ui.set_height(FOOTER_HEIGHT - 12.0);
+            ui.set_width(CARD_WIDTH - 30.0);
+            ui.set_height(FOOTER_HEIGHT - 10.0);
             ui.horizontal(|ui| {
                 if is_spelling_kind(lint.lint_kind) {
                     let source_chars = source_text.chars().collect::<Vec<_>>();
@@ -471,30 +520,6 @@ fn render_lint_message(ui: &mut egui::Ui, cache: &mut CommonMarkCache, message: 
     });
 }
 
-/// Keeps the lint type visually attached to the popup without duplicating lint-kind formatting in
-/// the window manager.
-fn lint_kind_badge(ui: &mut egui::Ui, lint: &Lint, style: PopupStyle) {
-    egui::Frame::new()
-        .fill(style.background)
-        .corner_radius(egui::CornerRadius::same(20))
-        .inner_margin(egui::Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
-                let (dot_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 3.0, style.color);
-                ui.label(
-                    egui::RichText::new(lint.lint_kind.to_string().to_uppercase())
-                        .strong()
-                        .size(11.0_f32)
-                        .color(style.foreground),
-                );
-            });
-        });
-}
-
 /// Renders a suggestion as a compact button so later replacement behavior can attach to one place.
 fn suggestion_option(
     ui: &mut egui::Ui,
@@ -509,8 +534,14 @@ fn suggestion_option(
     } else {
         blend(lint_color, theme.card_bg, 0.88)
     };
+    // The slim design puts near-black text on the accent fill in dark mode so
+    // the button reads as a bright accent chip.
     let text_color = if primary {
-        hex(0xff, 0xfd, 0xfa)
+        if theme.dark {
+            hex(0x10, 0x12, 0x16)
+        } else {
+            hex(0xff, 0xfd, 0xfa)
+        }
     } else {
         theme.text_primary
     };
@@ -521,7 +552,7 @@ fn suggestion_option(
     };
 
     ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(12.0, 7.0);
+        ui.spacing_mut().button_padding = egui::vec2(15.0, 8.0);
         let stroke_width = stroke.width;
         ui.visuals_mut().widgets.inactive.expansion = 0.0;
         ui.visuals_mut().widgets.hovered.expansion = 0.0;
@@ -532,13 +563,14 @@ fn suggestion_option(
 
         let button = egui::Button::new(
             egui::RichText::new(suggestion_text(suggestion))
-                .size(12.5)
+                .strong()
+                .size(13.5)
                 .color(text_color),
         )
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(7))
-        .min_size(egui::vec2(0.0, 30.0));
+        .corner_radius(egui::CornerRadius::same(9))
+        .min_size(egui::vec2(0.0, 32.0));
 
         hover_text(ui.add(button), suggestion_hover_text(suggestion), theme)
     })
@@ -728,13 +760,12 @@ fn is_spelling_kind(lint_kind: LintKind) -> bool {
 fn popup_style_for_lint_kind(lint_kind: LintKind, theme: Theme) -> PopupStyle {
     let color = lint_kind_color32(lint_kind);
 
-    // Dark mode derives its palette from the lint color instead of the light
-    // pastel table, keeping the tint while staying on the dark surface.
-    if theme.card_bg.r() < 0x80 {
+    // Dark mode uses the raw lint color as both dot and label accent, per the
+    // slim overlay design.
+    if theme.dark {
         return PopupStyle {
             color,
-            background: blend(color, theme.card_bg, 0.78),
-            foreground: blend(color, egui::Color32::WHITE, 0.45),
+            foreground: color,
         };
     }
 
@@ -742,7 +773,6 @@ fn popup_style_for_lint_kind(lint_kind: LintKind, theme: Theme) -> PopupStyle {
         LintKind::Eggcorn | LintKind::Malapropism | LintKind::Spelling | LintKind::Typo => {
             PopupStyle {
                 color,
-                background: hex(0xff, 0xee, 0xf2),
                 foreground: hex(0xbe, 0x12, 0x3c),
             }
         }
@@ -751,17 +781,14 @@ fn popup_style_for_lint_kind(lint_kind: LintKind, theme: Theme) -> PopupStyle {
         | LintKind::Grammar
         | LintKind::Repetition => PopupStyle {
             color,
-            background: hex(0xff, 0xf7, 0xed),
             foreground: hex(0xc2, 0x41, 0x0c),
         },
         LintKind::Capitalization => PopupStyle {
             color,
-            background: hex(0xf3, 0xee, 0xff),
             foreground: hex(0x5b, 0x21, 0xb6),
         },
         LintKind::Formatting | LintKind::Punctuation | LintKind::Readability => PopupStyle {
             color,
-            background: hex(0xef, 0xf6, 0xff),
             foreground: hex(0x1d, 0x4e, 0xd8),
         },
         LintKind::Enhancement
@@ -774,7 +801,6 @@ fn popup_style_for_lint_kind(lint_kind: LintKind, theme: Theme) -> PopupStyle {
         | LintKind::WordChoice
         | LintKind::WordOrder => PopupStyle {
             color,
-            background: hex(0xf3, 0xf4, 0xf6),
             foreground: hex(0x37, 0x41, 0x51),
         },
     }

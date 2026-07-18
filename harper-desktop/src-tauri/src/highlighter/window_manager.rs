@@ -23,6 +23,14 @@ use crate::rect::ActionableLint;
 // highlights feeling live while leaving the loop idle for interaction;
 // redraws and cursor hit-testing remain event-driven and unthrottled.
 const DEFAULT_READ_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Upper bound for the adaptive read interval, so extremely slow accessibility
+/// trees still get a highlight refresh every couple of seconds.
+const MAX_READ_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The next read waits at least this multiple of the previous read's duration,
+/// capping the share of wall time spent inside accessibility reads at ~25%.
+const READ_DUTY_CYCLE_FACTOR: u32 = 4;
 const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Owns the winit event loop and the overlay windows created for each monitor.
@@ -160,8 +168,20 @@ impl WindowManagerApp {
 
     /// Refreshes lint geometry from the OS broker inside the event loop so repaint requests happen on
     /// the same thread that owns the overlay windows.
+    ///
+    /// Accessibility reads block on IPC with the focused app and can take
+    /// hundreds of milliseconds in heavy apps, so the next read is scheduled
+    /// at a multiple of the last read's duration. That caps the event loop's
+    /// read duty cycle and keeps it responsive to clicks no matter how slow
+    /// the focused app's accessibility tree is.
     fn read_rect_updates(&mut self) {
+        let started_at = Instant::now();
         let rects = self.os_broker.get_boxes(self.lint_text.as_mut());
+        let read_duration = started_at.elapsed();
+
+        self.read_interval = (read_duration * READ_DUTY_CYCLE_FACTOR)
+            .clamp(DEFAULT_READ_INTERVAL, MAX_READ_INTERVAL);
+
         self.render_state.set_rects(rects);
 
         for window in &self.windows {
@@ -226,7 +246,12 @@ impl ApplicationHandler for WindowManagerApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
 
-        if now.duration_since(self.last_read) >= self.read_interval {
+        // While the cursor is on a highlight or popup the user is interacting:
+        // skip blocking accessibility reads entirely so clicks land instantly,
+        // and so the geometry under an open popup doesn't shift mid-click.
+        let is_interacting = self.cursor_hittest_enabled;
+
+        if !is_interacting && now.duration_since(self.last_read) >= self.read_interval {
             self.read_rect_updates();
             self.last_read = now;
         }
@@ -238,7 +263,13 @@ impl ApplicationHandler for WindowManagerApp {
 
         self.update_cursor_hittest(event_loop);
 
-        let next_read = self.last_read + self.read_interval;
+        // While interacting the read above is skipped; schedule the next wake
+        // from now so a deadline in the past can't spin the event loop.
+        let next_read = if is_interacting {
+            now + self.read_interval
+        } else {
+            self.last_read + self.read_interval
+        };
         let next_config_poll = self.last_config_poll + CONFIG_POLL_INTERVAL;
         event_loop.set_control_flow(ControlFlow::WaitUntil(next_read.min(next_config_poll)));
     }

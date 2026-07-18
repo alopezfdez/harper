@@ -17,6 +17,9 @@ const HEADER_HEIGHT: f32 = 40.0;
 const FOOTER_HEIGHT: f32 = 34.0;
 const CARD_RADIUS: u8 = 17;
 
+/// The slim design's green accent, used for all card chrome in dark mode.
+const DARK_ACCENT: egui::Color32 = egui::Color32::from_rgb(0x2e, 0xbe, 0x6b);
+
 /// Palette for the suggestion popup, resolved from the system appearance so
 /// the overlay matches macOS light and dark modes.
 #[derive(Debug, Clone, Copy)]
@@ -388,7 +391,7 @@ fn render_popover_header(
                 ui.painter().circle_filled(dot_rect.center(), 4.0, style.color);
 
                 ui.label(
-                    egui::RichText::new(spaced_uppercase(&lint.lint_kind.to_string()))
+                    egui::RichText::new(lint.lint_kind.to_string().to_uppercase())
                         .strong()
                         .size(11.5_f32)
                         .color(style.foreground),
@@ -410,22 +413,6 @@ fn render_popover_header(
         });
 
     divider(ui, theme);
-}
-
-/// Adds letter-spacing to an uppercase label; egui has no tracking control, so
-/// hair spaces between characters approximate the design's letterspaced caps.
-fn spaced_uppercase(text: &str) -> String {
-    let upper = text.to_uppercase();
-    let mut spaced = String::with_capacity(upper.len() * 2);
-
-    for (index, character) in upper.chars().enumerate() {
-        if index > 0 {
-            spaced.push('\u{200a}');
-        }
-        spaced.push(character);
-    }
-
-    spaced
 }
 
 /// Renders the markdown explanation and horizontal suggestion chip row from the prototype body.
@@ -528,7 +515,13 @@ fn suggestion_option(
     primary: bool,
     theme: Theme,
 ) -> egui::Response {
-    let lint_color = lint_kind_color32(lint_kind);
+    // Dark mode uses the design's uniform green accent; light mode keeps the
+    // lint-kind color.
+    let lint_color = if theme.dark {
+        DARK_ACCENT
+    } else {
+        lint_kind_color32(lint_kind)
+    };
     let fill = if primary {
         lint_color
     } else {
@@ -760,14 +753,15 @@ fn is_spelling_kind(lint_kind: LintKind) -> bool {
 fn popup_style_for_lint_kind(lint_kind: LintKind, theme: Theme) -> PopupStyle {
     let color = lint_kind_color32(lint_kind);
 
-    // Dark mode uses the raw lint color as both dot and label accent, per the
-    // slim overlay design.
+    // Dark mode uses the slim design's uniform green accent for the card
+    // chrome, matching the settings window's dark styling.
     if theme.dark {
         return PopupStyle {
-            color,
-            foreground: color,
+            color: DARK_ACCENT,
+            foreground: DARK_ACCENT,
         };
     }
+
 
     match lint_kind {
         LintKind::Eggcorn | LintKind::Malapropism | LintKind::Spelling | LintKind::Typo => {

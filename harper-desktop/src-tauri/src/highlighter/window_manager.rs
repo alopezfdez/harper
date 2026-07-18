@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::monitor::MonitorHandle;
 #[cfg(target_os = "macos")]
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 use winit::window::WindowId;
@@ -18,7 +17,12 @@ use super::window::Window;
 use crate::os_broker::{LintText, OsBroker};
 use crate::rect::ActionableLint;
 
-const DEFAULT_READ_INTERVAL: Duration = Duration::from_nanos(16_666_667);
+// Accessibility reads walk the focused app's whole AX tree on the main
+// thread, so polling at display refresh rate saturated the event loop and
+// starved input handling (unclickable suggestion popups). 200ms keeps
+// highlights feeling live while leaving the loop idle for interaction;
+// redraws and cursor hit-testing remain event-driven and unthrottled.
+const DEFAULT_READ_INTERVAL: Duration = Duration::from_millis(200);
 const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Owns the winit event loop and the overlay windows created for each monitor.
@@ -218,13 +222,6 @@ impl WindowManagerApp {
     }
 }
 
-fn monitor_refresh_interval(monitor: &MonitorHandle) -> Option<Duration> {
-    monitor
-        .refresh_rate_millihertz()
-        .filter(|refresh_rate| *refresh_rate > 0)
-        .map(|refresh_rate| Duration::from_nanos(1_000_000_000_000 / u64::from(refresh_rate)))
-}
-
 impl ApplicationHandler for WindowManagerApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
@@ -252,10 +249,6 @@ impl ApplicationHandler for WindowManagerApp {
         }
 
         let monitors = event_loop.available_monitors().collect::<Vec<_>>();
-
-        if let Some(refresh_interval) = monitors.iter().filter_map(monitor_refresh_interval).min() {
-            self.read_interval = refresh_interval;
-        }
 
         for monitor in monitors {
             match pollster::block_on(Window::new(event_loop, monitor, self.context.clone())) {

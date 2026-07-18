@@ -508,6 +508,7 @@ pub fn run_highlighter(has_parent: bool) {
     let ignore_client = client.clone();
     let ignore_runtime = sync_runtime.clone();
     let ignore_ignored_lints = ignored_lints.clone();
+    let ignore_debounce_state = lint_debounce_state.clone();
 
     let dictionary_client = client.clone();
     let dictionary_runtime = sync_runtime.clone();
@@ -515,10 +516,12 @@ pub fn run_highlighter(has_parent: bool) {
     let dictionary_linter = linter.clone();
     let dictionary_dialect = dialect.clone();
     let dictionary_debounce_ms = debounce_ms.clone();
+    let dictionary_debounce_state = lint_debounce_state.clone();
 
     let disable_client = client.clone();
     let disable_runtime = sync_runtime.clone();
     let disable_linter = linter.clone();
+    let disable_debounce_state = lint_debounce_state.clone();
 
     let refresh_client = client.clone();
     let refresh_runtime = sync_runtime.clone();
@@ -530,6 +533,8 @@ pub fn run_highlighter(has_parent: bool) {
         auto_enable_new_apps: auto_enable_new_apps.clone(),
         debounce_ms: debounce_ms.clone(),
         linter: linter.clone(),
+        debounce_state: lint_debounce_state.clone(),
+        linter_fingerprint: RefCell::new(None),
     };
 
     let lint_text = move |text: &str| {
@@ -550,7 +555,7 @@ pub fn run_highlighter(has_parent: bool) {
             lint_ignored_lints.borrow().remove_ignored(lints, &doc);
         }
 
-        debounce_state.store_lints(text, debounce_ms, &organized_lints);
+        debounce_state.store_lints(text, &organized_lints);
 
         organized_lints
     };
@@ -561,6 +566,9 @@ pub fn run_highlighter(has_parent: bool) {
                 .borrow_mut()
                 .ignore_lint(lint, document);
         }
+
+        // Cached results were filtered with the previous ignore list.
+        ignore_debounce_state.borrow_mut().clear();
 
         let snapshot = ignore_ignored_lints.borrow().clone();
         if let Err(error) =
@@ -592,6 +600,9 @@ pub fn run_highlighter(has_parent: bool) {
         };
         *dictionary_linter.borrow_mut() = config.create_linter();
 
+        // Cached results were produced by the previous dictionary.
+        dictionary_debounce_state.borrow_mut().clear();
+
         if let Err(error) =
             dictionary_runtime.block_on(dictionary_client.borrow_mut().add_to_dictionary(word))
         {
@@ -602,7 +613,11 @@ pub fn run_highlighter(has_parent: bool) {
     let disable_rule = move |rule_name: &str| match disable_runtime
         .block_on(disable_client.borrow_mut().disable_rule(rule_name))
     {
-        Ok(config) => disable_linter.borrow_mut().config = config,
+        Ok(config) => {
+            disable_linter.borrow_mut().config = config;
+            // Cached results include lints from the now-disabled rule.
+            disable_debounce_state.borrow_mut().clear();
+        }
         Err(error) => eprintln!("failed to disable rule {rule_name}: {error}"),
     };
 
@@ -698,15 +713,35 @@ struct HighlighterSharedState {
     auto_enable_new_apps: Arc<StdMutex<bool>>,
     debounce_ms: Rc<RefCell<u64>>,
     linter: Rc<RefCell<LintGroup>>,
+    debounce_state: Rc<RefCell<DebounceState>>,
+    /// Fingerprint of the lint-affecting parts of the last applied config, so
+    /// the periodic refresh only rebuilds the linter when they change.
+    linter_fingerprint: RefCell<Option<u64>>,
+}
+
+/// Hashes the parts of the config that change lint output.
+fn linter_fingerprint(config: &Config) -> u64 {
+    use harper_core::spell::Dictionary;
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::hash::DefaultHasher::new();
+    serde_json::to_string(&config.lint_config)
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    serde_json::to_string(&config.ignored_lints)
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    serde_json::to_string(&config.dialect)
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    config.mutable_dictionary.word_count().hash(&mut hasher);
+    hasher.finish()
 }
 
 fn apply_highlighter_config(config: Config, state: &HighlighterSharedState) {
-    let linter_config = config.create_linter();
-    *state.ignored_lints.borrow_mut() = config.ignored_lints;
-    *state.user_dictionary.borrow_mut() = config.mutable_dictionary;
-    *state.dialect.borrow_mut() = config.dialect;
+    // Cheap, lint-neutral settings are always applied.
     match state.integrations.lock() {
-        Ok(mut integrations) => *integrations = config.integrations,
+        Ok(mut integrations) => *integrations = config.integrations.clone(),
         Err(error) => eprintln!("failed to update integrations: {error}"),
     }
     match state.auto_enable_new_apps.lock() {
@@ -714,5 +749,20 @@ fn apply_highlighter_config(config: Config, state: &HighlighterSharedState) {
         Err(error) => eprintln!("failed to update auto-enable setting: {error}"),
     }
     *state.debounce_ms.borrow_mut() = config.debounce_ms;
+
+    // Rebuilding the linter is expensive and invalidates the lint cache, so
+    // only do it when a lint-affecting setting actually changed. This refresh
+    // runs every second; rebuilding unconditionally kept the main thread busy.
+    let fingerprint = linter_fingerprint(&config);
+    if *state.linter_fingerprint.borrow() == Some(fingerprint) {
+        return;
+    }
+
+    let linter_config = config.create_linter();
+    *state.ignored_lints.borrow_mut() = config.ignored_lints;
+    *state.user_dictionary.borrow_mut() = config.mutable_dictionary;
+    *state.dialect.borrow_mut() = config.dialect;
     *state.linter.borrow_mut() = linter_config;
+    state.debounce_state.borrow_mut().clear();
+    *state.linter_fingerprint.borrow_mut() = Some(fingerprint);
 }
